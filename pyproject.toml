@@ -1,0 +1,32 @@
+[project]
+name = "nmpv"
+version = "0.1.0"
+description = "OSC control of the mpv player (libmpv) for a theatre media box"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "mpv>=1.0.8",
+    "python-osc>=1.9",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+]
+
+[project.scripts]
+nmpv = "nmpv.main:main"
+
+[dependency-groups]
+dev = ["ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nmpv"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

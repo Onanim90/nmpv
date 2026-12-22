@@ -1,0 +1,39 @@
+# nmpv config. File path: --config or NMPV_CONFIG,
+# default /etc/nmpv/config.yml. Logging is configured separately in logging.yml.
+
+player:
+  media_root: /srv/video   # loadfile opens files only from here; / means anywhere
+
+  # Whitelists for /mpv/<command> commands:
+  #   not set     — safe default list from the code;
+  #   [a, b, ...] — only the listed names;
+  #   all         — no filtering (dangerous: run, subprocess, log-file, etc.).
+  # The set/add/multiply/cycle/cycle-values commands are additionally checked
+  # against the property list.
+  # allowed_commands: [seek, stop, set, cycle]
+  # allowed_properties: [pause, volume, mute, time-pos]
+
+osc:
+  host: 0.0.0.0           # address to listen for OSC on
+  port: 9000              # OSC UDP port
+
+# mpv options exactly as in man mpv (dash-separated names).
+# idle and force-window are required and always on; they cannot be disabled.
+mpv:
+  keep-open: yes
+  volume-max: 100         # don't allow volume above 100%
+  vo: gpu-next
+  gpu-context: drm
+  hwdec: vaapi
+  profile: fast
+  ao: alsa
+  audio-device: "alsa/hdmi:CARD=PCH,DEV=0"
+  osc: no
+  osd-level: 0
+  background-color: "#000000"
+  cache: yes
+  demuxer-max-bytes: 256MiB
+  input-default-bindings: no
+  input-vo-keyboard: no
+  # JSON IPC socket for debugging; comment out to disable
+  input-ipc-server: /run/mpv/mpv.sock
