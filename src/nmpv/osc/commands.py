@@ -1,4 +1,6 @@
-"""OSC commands: address /mpv/<command> → mpv command with the same arguments.
+"""OSC commands.
+
+/mpv/<command> → mpv command with the same arguments:
 
     /mpv/loadfile shards/video/x.mp4              (relative to media_root)
     /mpv/loadfile /srv/video/shards/video/x.mp4   (or absolute inside it)
@@ -10,9 +12,20 @@
 
 Command reference: man mpv (List of Input Commands section). Only commands and
 properties from the whitelists are allowed; loadfile works only inside media_root.
+
+/nmpv/<command> → commands of nmpv itself:
+
+    /nmpv/fade <property> <target> [seconds]    smooth change of a numeric property
+    /nmpv/fade brightness -100 2                fade to black in 2 s
+    /nmpv/fade brightness 0 1.5                 and back
+    /nmpv/fade volume 0 2                       fade the sound out
+
+fade is limited by the property whitelist; a new fade of the same property
+cancels the running one.
 """
 
 import logging
+from collections.abc import Callable
 
 from pythonosc.dispatcher import Dispatcher
 
@@ -20,20 +33,33 @@ from nmpv.player import Player
 
 logger = logging.getLogger(__name__)
 
-PREFIX = "/mpv/"
+MPV_PREFIX = "/mpv/"
+NMPV_PREFIX = "/nmpv/"
 
 
 def build_dispatcher(player: Player) -> Dispatcher:
-    def handle(addr: str, *args: object) -> None:
-        name = addr.removeprefix(PREFIX)
+    nmpv_commands: dict[str, Callable[..., None]] = {"fade": player.fade}
+
+    def run(addr: str, args: tuple[object, ...], call: Callable[[], None]) -> None:
         try:
-            player.command(name, *args)
-        except (ValueError, FileNotFoundError, PermissionError) as e:
+            call()
+        except (ValueError, TypeError, FileNotFoundError, PermissionError) as e:
             logger.warning("%s %s: %s", addr, args, e)
         except Exception:
             logger.exception("error in %s %s", addr, args)
 
+    def handle_mpv(addr: str, *args: object) -> None:
+        run(addr, args, lambda: player.command(addr.removeprefix(MPV_PREFIX), *args))
+
+    def handle_nmpv(addr: str, *args: object) -> None:
+        command = nmpv_commands.get(addr.removeprefix(NMPV_PREFIX))
+        if command is None:
+            logger.warning("unknown nmpv command %s %s", addr, args)
+            return
+        run(addr, args, lambda: command(*args))
+
     d = Dispatcher()
-    d.map(PREFIX + "*", handle)
+    d.map(MPV_PREFIX + "*", handle_mpv)
+    d.map(NMPV_PREFIX + "*", handle_nmpv)
     d.set_default_handler(lambda addr, *a: logger.warning("unknown address %s %s", addr, a))
     return d

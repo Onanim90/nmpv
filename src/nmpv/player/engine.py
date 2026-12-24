@@ -1,6 +1,8 @@
 """Player: embedded mpv (libmpv) and controlled access to its commands."""
 
 import logging
+import threading
+import time
 from pathlib import Path
 
 import mpv
@@ -16,6 +18,8 @@ LOADFILE_FLAGS: frozenset[str] = frozenset(
     {"replace", "append", "append-play", "insert-next", "insert-next-play",
      "insert-at", "insert-at-play"}
 )  # fmt: skip
+
+FADE_RATE = 30  # property updates per second during a fade
 
 
 class AccessDenied(PermissionError):
@@ -49,6 +53,8 @@ class Player:
         self.media_root = config.media_root
         self.allowed_commands = config.commands_whitelist
         self.allowed_properties = config.properties_whitelist
+        self._fades: dict[str, threading.Event] = {}
+        self._fades_lock = threading.Lock()
         self.mpv = mpv.MPV(log_handler=self._mpv_log, loglevel="warn", **mpv_config.options())
 
         @self.mpv.property_observer("eof-reached")
@@ -88,10 +94,10 @@ class Player:
 
     def safe_loadfile(
         self,
-        url: object = None,
-        flags: object = "replace",
-        index: object = -1,
-        options: object = "",
+        url: str | None = None,
+        flags: str = "replace",
+        index: int | str = -1,
+        options: str = "",
     ) -> None:
         """loadfile with the same arguments as in mpv, but the file must be inside media_root.
 
@@ -123,5 +129,66 @@ class Player:
         log.info("%s %s", name, " ".join(map(_mpv_arg, args)))
         self.mpv.command(name, *map(_mpv_arg, args))
 
+    def fade(self, name: str, target: float | str, duration: float | str = 1.0) -> None:
+        """Smoothly change a numeric property to target over duration seconds.
+
+        Runs in a background thread. A new fade of the same property cancels the running one.
+        """
+        name = str(name)
+        self._check_property(name)
+        target_f = float(target)
+        duration_f = float(duration)
+        if duration_f < 0:
+            raise ValueError(f"fade: negative duration {duration_f}")
+        start = self.mpv[name]
+        if isinstance(start, bool) or not isinstance(start, int | float):
+            raise ValueError(f"fade: property is not numeric: {name} = {start!r}")
+        integer = isinstance(start, int)
+
+        cancel = threading.Event()
+        with self._fades_lock:
+            if running := self._fades.get(name):
+                running.set()
+            self._fades[name] = cancel
+        log.info("fade %s %s -> %s in %ss", name, start, target_f, duration_f)
+        threading.Thread(
+            target=self._run_fade,
+            args=(name, float(start), target_f, duration_f, integer, cancel),
+            name=f"fade-{name}",
+            daemon=True,
+        ).start()
+
+    def _run_fade(
+        self,
+        name: str,
+        start: float,
+        target: float,
+        duration: float,
+        integer: bool,
+        cancel: threading.Event,
+    ) -> None:
+        def put(value: float) -> None:
+            self.mpv.command("set", name, str(round(value)) if integer else f"{value:.6g}")
+
+        try:
+            t0 = time.monotonic()
+            while duration > 0 and not cancel.wait(1 / FADE_RATE):
+                progress = (time.monotonic() - t0) / duration
+                if progress >= 1:
+                    break
+                put(start + (target - start) * progress)
+            if not cancel.is_set():
+                put(target)
+                log.info("fade %s done: %s", name, target)
+        except Exception:
+            log.exception("fade %s failed", name)
+        finally:
+            with self._fades_lock:
+                if self._fades.get(name) is cancel:
+                    del self._fades[name]
+
     def close(self) -> None:
+        with self._fades_lock:
+            for cancel in self._fades.values():
+                cancel.set()
         self.mpv.terminate()
