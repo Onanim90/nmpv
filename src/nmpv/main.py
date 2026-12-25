@@ -6,6 +6,7 @@ import logging.config
 import os
 import signal
 import sys
+import threading
 from pathlib import Path
 
 import yaml
@@ -96,6 +97,15 @@ def main(argv: list[str] | None = None) -> int:
 
     player = Player(cfg.player, cfg.mpv)
     server = create_server(cfg.osc, player)
+
+    # If mpv dies, stop serving and exit with an error, so systemd restarts the service.
+    core_died = threading.Event()
+
+    def on_core_shutdown() -> None:
+        core_died.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    player.on_core_shutdown = on_core_shutdown
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -104,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         server.server_close()
         player.close()
         log.info("stopped")
-    return 0
+    return 1 if core_died.is_set() else 0
 
 
 if __name__ == "__main__":

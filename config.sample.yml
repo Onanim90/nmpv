@@ -13,6 +13,14 @@ player:
   # allowed_commands: [seek, stop, set, cycle]
   # allowed_properties: [pause, volume, mute, time-pos]
 
+  # Named audio outputs for /nmpv/audio <name> (name → mpv audio-device).
+  # Which HDMI DEV is live: grep monitor_present /proc/asound/card0/eld#*
+  audio_devices:
+    hdmi: "alsa/hdmi:CARD=PCH,DEV=0"
+    hdmi1: "alsa/hdmi:CARD=PCH,DEV=1"
+    hdmi2: "alsa/hdmi:CARD=PCH,DEV=2"
+    rode: "alsa/sysdefault:CARD=Duo"   # RØDECaster Duo over USB
+
 osc:
   host: 0.0.0.0           # address to listen for OSC on
   port: 9000              # OSC UDP port
@@ -20,19 +28,21 @@ osc:
 # mpv options exactly as in man mpv (dash-separated names).
 # idle and force-window are required and always on; they cannot be disabled.
 mpv:
-  keep-open: yes
+  keep-open: no           # black screen when a video ends (yes: pause on the last frame)
   volume-max: 100         # don't allow volume above 100%
   vo: gpu-next
   gpu-context: drm
   hwdec: vaapi
   profile: fast
+  target-colorspace-hint: no   # plain SDR, no HDR signalling to the display
   ao: alsa
-  audio-device: "alsa/hdmi:CARD=PCH,DEV=0"
+  audio-device: "alsa/hdmi:CARD=PCH,DEV=0"   # startup output; switch with /nmpv/audio
   osc: no
   osd-level: 0
   background-color: "#000000"
   cache: yes
-  demuxer-max-bytes: 256MiB
+  demuxer-max-bytes: 128MiB       # files are local on the SSD: a big read-ahead buffer only costs RAM
+  demuxer-max-back-bytes: 32MiB   # backward seek buffer (mpv default is 150MiB)
   input-default-bindings: no
   input-vo-keyboard: no
   # JSON IPC socket for debugging; comment out to disable

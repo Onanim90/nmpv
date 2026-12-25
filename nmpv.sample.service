@@ -1,0 +1,49 @@
+# systemd unit for nmpv.
+#
+# Install (as root):
+#   python -m venv /opt/nmpv && /opt/nmpv/bin/pip install <path to the nmpv repo>
+#   install -d /etc/nmpv
+#   install -m 644 config.sample.yml /etc/nmpv/config.yml
+#   install -m 644 logging.sample.yml /etc/nmpv/logging.yml
+#   install -m 644 nmpv.sample.service /etc/systemd/system/nmpv.service
+#   systemctl daemon-reload && systemctl enable --now nmpv.service
+#
+# Logs: journalctl -u nmpv -f
+
+[Unit]
+Description=nmpv: OSC-controlled mpv player
+# Both use the screen (DRM master) and /run/mpv: only one can run at a time.
+Conflicts=mpv.service
+After=network.target
+
+[Service]
+User=player
+UMask=0007
+ExecStart=/opt/nmpv/bin/nmpv
+# Defaults are /etc/nmpv/config.yml and /etc/nmpv/logging.yml; override if needed:
+#Environment=NMPV_CONFIG=/etc/nmpv/config.yml
+#Environment=NMPV_LOGGING_CONFIG=/etc/nmpv/logging.yml
+
+# For input-ipc-server=/run/mpv/mpv.sock from config.yml (remove if you don't use it).
+RuntimeDirectory=mpv
+RuntimeDirectoryMode=0770
+# mpv always creates the socket with mode 0600; open it to the player group
+# (agent is a member). Python startup is slower than plain mpv, hence 10 s.
+ExecStartPost=/usr/bin/bash -c 'for i in {1..100}; do [ -S /run/mpv/mpv.sock ] && exec chmod 660 /run/mpv/mpv.sock; sleep 0.1; done; echo "mpv.sock did not appear" >&2; exit 1'
+
+Restart=always
+RestartSec=2
+
+# Optional hardening: enable after the basic setup works and check that
+# video (DRM, VA-API) and audio (ALSA) still play.
+#NoNewPrivileges=yes
+#ProtectSystem=strict
+#ProtectHome=yes
+#PrivateTmp=yes
+#ProtectKernelTunables=yes
+#ProtectKernelModules=yes
+#ProtectControlGroups=yes
+#RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

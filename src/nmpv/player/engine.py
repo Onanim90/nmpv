@@ -3,6 +3,7 @@
 import logging
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import mpv
@@ -20,6 +21,9 @@ LOADFILE_FLAGS: frozenset[str] = frozenset(
 )  # fmt: skip
 
 FADE_RATE = 30  # property updates per second during a fade
+
+# Properties that /nmpv/reset returns to their values at startup (from the mpv config).
+RESET_PROPERTIES = ("brightness", "contrast", "gamma", "saturation", "volume", "mute", "speed")
 
 
 class AccessDenied(PermissionError):
@@ -53,9 +57,22 @@ class Player:
         self.media_root = config.media_root
         self.allowed_commands = config.commands_whitelist
         self.allowed_properties = config.properties_whitelist
-        self._fades: dict[str, threading.Event] = {}
+        self.audio_devices = config.audio_devices
+        self._fades: dict[str, tuple[threading.Event, threading.Thread]] = {}
         self._fades_lock = threading.Lock()
+        self._closing = False
+        # Called (from the mpv event thread) if the mpv core shuts down on its own.
+        self.on_core_shutdown: Callable[[], None] | None = None
         self.mpv = mpv.MPV(log_handler=self._mpv_log, loglevel="warn", **mpv_config.options())
+        self._defaults = {name: self.mpv[name] for name in RESET_PROPERTIES}
+
+        @self.mpv.event_callback("shutdown")
+        def _on_shutdown(_event: object) -> None:
+            if self._closing:
+                return
+            log.critical("mpv core shut down unexpectedly")
+            if self.on_core_shutdown is not None:
+                self.on_core_shutdown()
 
         @self.mpv.property_observer("eof-reached")
         def _on_eof(_name: str, value: bool | None) -> None:
@@ -146,17 +163,18 @@ class Player:
         integer = isinstance(start, int)
 
         cancel = threading.Event()
-        with self._fades_lock:
-            if running := self._fades.get(name):
-                running.set()
-            self._fades[name] = cancel
-        log.info("fade %s %s -> %s in %ss", name, start, target_f, duration_f)
-        threading.Thread(
+        thread = threading.Thread(
             target=self._run_fade,
             args=(name, float(start), target_f, duration_f, integer, cancel),
             name=f"fade-{name}",
             daemon=True,
-        ).start()
+        )
+        with self._fades_lock:
+            if running := self._fades.get(name):
+                running[0].set()
+            self._fades[name] = (cancel, thread)
+        log.info("fade %s %s -> %g in %gs", name, start, target_f, duration_f)
+        thread.start()
 
     def _run_fade(
         self,
@@ -184,11 +202,36 @@ class Player:
             log.exception("fade %s failed", name)
         finally:
             with self._fades_lock:
-                if self._fades.get(name) is cancel:
+                if (running := self._fades.get(name)) and running[0] is cancel:
                     del self._fades[name]
 
-    def close(self) -> None:
+    def _stop_fades(self, wait: bool = False) -> None:
         with self._fades_lock:
-            for cancel in self._fades.values():
-                cancel.set()
+            running = list(self._fades.values())
+            self._fades.clear()
+        for cancel, _ in running:
+            cancel.set()
+        if wait:
+            for _, thread in running:
+                thread.join(timeout=1)
+
+    def reset(self) -> None:
+        """Stop all fades and return picture and sound properties to their startup values."""
+        self._stop_fades(wait=True)
+        log.info("reset %s", self._defaults)
+        for name, value in self._defaults.items():
+            self.mpv.command("set", name, _mpv_arg(value))
+
+    def audio(self, name: str) -> None:
+        """Switch the audio output to a named device from the config (audio_devices)."""
+        device = self.audio_devices.get(str(name))
+        if device is None:
+            known = ", ".join(self.audio_devices) or "none configured"
+            raise ValueError(f"unknown audio device {name!r} (known: {known})")
+        log.info("audio %s: %s", name, device)
+        self.mpv.command("set", "audio-device", device)
+
+    def close(self) -> None:
+        self._closing = True
+        self._stop_fades()
         self.mpv.terminate()

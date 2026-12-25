@@ -76,6 +76,10 @@ class PlayerConfig(BaseModel):
     media_root: Path = Path("/srv/video")
     allowed_commands: WhitelistSetting = DEFAULT_ALLOWED_COMMANDS
     allowed_properties: WhitelistSetting = DEFAULT_ALLOWED_PROPERTIES
+    # Named audio outputs for /nmpv/audio <name>: name → mpv audio-device.
+    # audio-device itself is not in the property whitelist: arbitrary ALSA device
+    # strings can do more than play sound (e.g. the "file" plugin writes files).
+    audio_devices: dict[str, str] = {}
 
     @field_validator("allowed_commands", "allowed_properties", mode="before")
     @classmethod

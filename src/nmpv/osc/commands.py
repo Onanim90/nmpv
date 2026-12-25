@@ -19,9 +19,13 @@ properties from the whitelists are allowed; loadfile works only inside media_roo
     /nmpv/fade brightness -100 2                fade to black in 2 s
     /nmpv/fade brightness 0 1.5                 and back
     /nmpv/fade volume 0 2                       fade the sound out
+    /nmpv/reset                                 stop fades, picture and sound back to startup values
+    /nmpv/audio rode                            switch to a named audio output from the config
 
 fade is limited by the property whitelist; a new fade of the same property
 cancels the running one.
+brightness, volume etc. are global in mpv and survive loading the next file:
+send /nmpv/reset before a new cue if a fade could have changed them.
 """
 
 import logging
@@ -38,7 +42,11 @@ NMPV_PREFIX = "/nmpv/"
 
 
 def build_dispatcher(player: Player) -> Dispatcher:
-    nmpv_commands: dict[str, Callable[..., None]] = {"fade": player.fade}
+    nmpv_commands: dict[str, Callable[..., None]] = {
+        "fade": player.fade,
+        "reset": player.reset,
+        "audio": player.audio,
+    }
 
     def run(addr: str, args: tuple[object, ...], call: Callable[[], None]) -> None:
         try:
