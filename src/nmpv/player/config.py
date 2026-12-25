@@ -55,6 +55,7 @@ DEFAULT_ALLOWED_PROPERTIES: frozenset[str] = frozenset(
         "video-pan-x",
         "video-pan-y",
         "video-crop",
+        "video-aspect-override",
         "brightness",
         "contrast",
         "gamma",
